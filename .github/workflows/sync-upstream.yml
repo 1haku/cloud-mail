@@ -1,0 +1,43 @@
+name: Sync Cloud Mail upstream
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == '1haku/cloud-mail' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Merge upstream main and verify the production configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh auth setup-git --hostname github.com
+          git clone --quiet --single-branch --branch main https://github.com/1haku/cloud-mail.git .
+          git fetch --no-tags https://github.com/maillab/cloud-mail.git refs/heads/main
+          upstream=$(git rev-parse FETCH_HEAD)
+
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            echo "Already synced to $upstream."
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-ff --no-commit "$upstream"
+          if ! git diff --cached --quiet HEAD -- mail-worker/wrangler.toml; then
+            echo '::error::Upstream changes the production Wrangler configuration. Review and merge it manually.'
+            exit 1
+          fi
+
+          git commit -m "Sync maillab/cloud-mail at ${upstream:0:12}"
+          git push origin HEAD:refs/heads/main
